@@ -1,4 +1,3 @@
-
 name: Stockfish 19 Lite Check
 
 on:
@@ -31,7 +30,8 @@ jobs:
       - name: Test UCI
         run: |
           set -o pipefail
-          timeout 60s bash -c 'printf "uci\nisready\nquit\n" | node ./stockfish-19-lite-single.js' | tee uci.log
+          # "quit" ditunda: kalau dikirim langsung, proses keluar sebelum engine selesai dimuat
+          (printf 'uci\nisready\n'; sleep 5; echo quit) | timeout 60s node ./stockfish-19-lite-single.js | tee uci.log
           grep -q "uciok" uci.log
           grep -q "readyok" uci.log
 

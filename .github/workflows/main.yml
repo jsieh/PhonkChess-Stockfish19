@@ -1,0 +1,45 @@
+
+name: Stockfish 19 Lite Check
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "stockfish-19-lite-single.js"
+      - "stockfish-19-lite-single.wasm"
+      - ".github/workflows/stockfish-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check engine files
+        run: |
+          test -s stockfish-19-lite-single.js
+          test -s stockfish-19-lite-single.wasm
+
+      - name: Test UCI
+        run: |
+          set -o pipefail
+          timeout 60s bash -c 'printf "uci\nisready\nquit\n" | node ./stockfish-19-lite-single.js' | tee uci.log
+          grep -q "uciok" uci.log
+          grep -q "readyok" uci.log
+
+      - name: Upload engine artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: stockfish-19-lite-engine
+          path: |
+            stockfish-19-lite-single.js
+            stockfish-19-lite-single.wasm
+          retention-days: 7

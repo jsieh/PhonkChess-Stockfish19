@@ -1,0 +1,96 @@
+name: Bikin database catur
+on:
+  workflow_dispatch:
+    inputs:
+      jumlah:
+        description: Jumlah posisi
+        default: "500000"
+jobs:
+  db:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Ambil data Lichess dan saring
+        env:
+          JUMLAH: ${{ inputs.jumlah }}
+        run: |
+          cat > saring.py <<'PY'
+          import json, os, sys
+
+          N = int(os.environ.get("JUMLAH") or 500000)
+          ROKADE = {"e1h1": "e1g1", "e1a1": "e1c1", "e8h8": "e8g8", "e8a8": "e8c8"}
+          NILAI = {"p": 1, "n": 3, "b": 3, "r": 5, "q": 9, "k": 0}
+
+          def papan(s):
+              b = {}
+              for r, row in enumerate(s.split("/")):
+                  f = 0
+                  for c in row:
+                      if c.isdigit():
+                          f += int(c)
+                      else:
+                          b["abcdefgh"[f] + str(8 - r)] = c
+                          f += 1
+              return b
+
+          def kunci(fen, b):
+              p, turn, castle, ep = fen.split()[:4]
+              if ep != "-":
+                  pion, rank = ("P", "5") if turn == "w" else ("p", "4")
+                  x = "abcdefgh".index(ep[0])
+                  if not any(0 <= i < 8 and b.get("abcdefgh"[i] + rank) == pion for i in (x - 1, x + 1)):
+                      ep = "-"
+              return " ".join((p, turn, castle, ep))
+
+          out, cocok, beda = {}, 0, 0
+          for line in sys.stdin:
+              try:
+                  d = json.loads(line)
+                  fen = d["fen"]
+                  if sum(c.isalpha() for c in fen.split()[0]) < 26:
+                      continue
+                  ev = max(d["evals"], key=lambda e: e["depth"])
+                  if ev["depth"] < 20:
+                      continue
+                  pv = ev["pvs"][0]
+                  best = pv["line"].split()[0]
+                  b = papan(fen.split()[0])
+                  if best in ROKADE and b.get(best[:2], "").lower() == "k":
+                      best = ROKADE[best]
+                  multi = [e for e in d["evals"] if len(e["pvs"]) > 1]
+                  second = None
+                  if multi:
+                      q = max(multi, key=lambda e: e["depth"])["pvs"][1]
+                      second = q.get("cp", None if "mate" not in q else (1 if q["mate"] > 0 else -1) * (10000 - abs(q["mate"])))
+                  mate = pv.get("mate")
+                  cp = pv["cp"] if mate is None else (1 if mate > 0 else -1) * (10000 - abs(mate))
+              except (ValueError, KeyError, IndexError):
+                  continue
+              out[kunci(fen, b)] = [cp, mate, best, second]
+              # cek arah nilai: dari sisi putih atau sisi yang jalan
+              selisih = sum(NILAI[c.lower()] * (1 if c.isupper() else -1) for c in b.values())
+              if fen.split()[1] == "b" and abs(selisih) >= 5 and cp:
+                  if (cp > 0) == (selisih > 0):
+                      cocok += 1
+                  else:
+                      beda += 1
+              if len(out) >= N:
+                  break
+
+          # aplikasi butuh nilai dari sisi yang sedang jalan
+          if cocok > beda:
+              for k, v in out.items():
+                  if k.split()[1] == "b":
+                      v[0] = -v[0]
+                      v[1] = None if v[1] is None else -v[1]
+                      v[3] = None if v[3] is None else -v[3]
+          print("posisi:", len(out), "cek arah:", cocok, beda)
+          if len(out) < N * 0.9:
+              sys.exit("Data kurang, ada yang salah")
+          json.dump(out, open("catur-db.json", "w"), separators=(",", ":"))
+          PY
+          curl -sSfL https://database.lichess.org/lichess_db_eval.jsonl.zst | zstd -dc | python3 saring.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catur-db
+          path: catur-db.json
